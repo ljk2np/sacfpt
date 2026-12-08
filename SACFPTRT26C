@@ -1,0 +1,529 @@
+#!/usr/bin/env bash
+# 44SACF practical test checker (build)
+set -u
+hx() {
+    local x="$1" o="" i
+    for ((i=0; i<${#x}; i+=2)); do
+        o+="\\x${x:i:2}"
+    done
+    printf "%b" "$o"
+}
+TEST_ID="44SACF-PTRT26C"
+SCRIPT_NAME="SACFPTRT26C"
+SECRET_HEX="6b61676562756e7368696e"
+SECRET=""
+SCORE_DIR="/var/lib/.sacf"
+SCORE_DB="$SCORE_DIR/state.db"
+EC2_USER="ec2-user"
+HOME_DIR="/home/ec2-user"
+eval "$(hx 573d222f70726163776f726b22)"
+WEBROOT="/var/www/html"
+eval "$(hx 4c535f5352433d2224484f4d455f4449522f4c532d6e6f74657322)"
+eval "$(hx 5245463d222f7573722f6c6f63616c2f73686172652f2e7361636622)"
+eval "$(hx 51325f504154483d2224572f636f757273652f746f7069632f7461736b22)"
+eval "$(hx 51335f4449523d222f7573722f73686172652f646f632f736564223b202051335f46494c453d222f62696e2f6461746522)"
+eval "$(hx 51335f434449523d2224572f736564223b2020202020202020202020202051335f4346494c453d2224572f6461746522)"
+eval "$(hx 51345f4f55543d2224572f6c6973742e747874223b20202020202020202051345f4f5054533d222d6c41685222)"
+eval "$(hx 51355f4449523d2224484f4d455f4449522f736372617022)"
+eval "$(hx 51365f555345523d2261646d223b2020202020202020202020202020202051365f4f55543d2224572f7569642e74787422)"
+eval "$(hx 51375f415243484956453d2224484f4d455f4449522f7273796e632e7461722e677a223b2051375f444553543d2224572f756e7061636b223b2051375f544f503d227273796e6322)"
+eval "$(hx 51385f4449523d222f706f7274616c223b2020202020202020202020202051385f4f574e45523d226563322d75736572223b2051385f47524f55503d2261706163686522)"
+eval "$(hx 51395f46494c453d2224572f7065726d2e747874223b202020202020202051395f4d4f44453d2232343622)"
+eval "$(hx 5131305f504b473d226c6962666669223b202020202020202020202020205131305f4f55543d2224572f76657273696f6e2e74787422)"
+eval "$(hx 5131315f504b47533d28706870382e352d6f64626320706870382e352d64626129)"
+eval "$(hx 5131325f524f4f5450573d22393735335061737322)"
+eval "$(hx 5131335f4442533d2873746f636b6462206f726465726462207374616666646229)"
+eval "$(hx 5131345f555345523d226d656e746f72223b2020202020202020202020205131345f50573d226d74333537396b7822)"
+eval "$(hx 5131355f44423d2261756469746462223b202020202020202020202020205131355f555345523d2261756469746f72223b205131355f50573d2241756435373238717a22)"
+eval "$(hx 5131365f555345523d22577269746572223b2020202020202020202020205131365f50573d22577269746572333537223b205131365f44423d22577269746572646222)"
+eval "$(hx 5131395f4449523d2224574542524f4f542f73686f70223b2020202020205131395f4453543d2224574542524f4f542f73686f702f77702d636f6e6669672e70687022)"
+eval "$(hx 5132305f46494c453d2224574542524f4f542f7132302f77702d636f6e6669672e70687022)"
+eval "$(hx 5132305f4e414d453d2263726d6462223b202020202020202020202020205132305f555345523d2263726d75736572223b205132305f50573d2263726d33353739223b205132305f484f53543d226462686f73742e7072616322)"
+SECRET="$(hx "$SECRET_HEX")"
+need_sudo() {
+    if [[ "$EUID" -ne 0 ]]; then
+        sudo "$@"
+    else
+        "$@"
+    fi
+}
+SETUP_LOG="/tmp/sacf_setup.log"
+with_dots() {
+    local msg="$1" pid rc
+    shift
+    printf '%s ' "$msg"
+    "$@" >>"$SETUP_LOG" 2>&1 &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        printf '.'
+        sleep 2
+    done
+    wait "$pid"
+    rc=$?
+    if [[ "$rc" -eq 0 ]]; then echo " done"; else echo " FAILED (see $SETUP_LOG)"; fi
+    return "$rc"
+}
+sqlcli() {
+    if command -v sqlite3 >/dev/null 2>&1; then
+        echo sqlite3
+    elif command -v sqlite >/dev/null 2>&1; then
+        echo sqlite
+    else
+        echo "ERROR: sqlite/sqlite3 command not found" >&2
+        return 1
+    fi
+}
+sha_for() {
+    local q="$1" r="$2"
+    printf "Q%s|%s|%s" "$q" "$r" "$SECRET" | sha256sum | awk '{print $1}'
+}
+sqlite_query() {
+    local cli
+    cli="$(sqlcli)" || return 1
+    need_sudo "$cli" -noheader -batch "$SCORE_DB" "$1"
+}
+init_score_db() {
+    local cli q h
+    cli="$(sqlcli)" || return 1
+    eval "$(hx 6e6565645f7375646f206d6b646972202d7020222453434f52455f44495222)"
+    eval "$(hx 6e6565645f7375646f2063686d6f642037303020222453434f52455f44495222)"
+    need_sudo "$cli" "$SCORE_DB" <<SQL
+CREATE TABLE IF NOT EXISTS scores (
+    question INTEGER PRIMARY KEY,
+    score_hash TEXT NOT NULL,
+    first_correct_at TEXT,
+    last_checked_at TEXT
+);
+SQL
+    for q in $(seq 1 20); do
+        h="$(sha_for "$q" 0)"
+        need_sudo "$cli" "$SCORE_DB" "INSERT OR IGNORE INTO scores(question, score_hash) VALUES ($q, '$h');"
+    done
+    eval "$(hx 6e6565645f7375646f2063686d6f642036303020222453434f52455f444222)"
+}
+record_result() {
+    local q="$1" r="$2" cli h0 h1
+    cli="$(sqlcli)" || return 1
+    h0="$(sha_for "$q" 0)"
+    h1="$(sha_for "$q" 1)"
+    need_sudo "$cli" "$SCORE_DB" "INSERT OR IGNORE INTO scores(question, score_hash) VALUES ($q, '$h0');"
+    if [[ "$r" == "1" ]]; then
+        need_sudo "$cli" "$SCORE_DB" "BEGIN IMMEDIATE; UPDATE scores SET score_hash='$h1', first_correct_at=COALESCE(first_correct_at, datetime('now')), last_checked_at=datetime('now') WHERE question=$q AND score_hash='$h0'; UPDATE scores SET last_checked_at=datetime('now') WHERE question=$q; COMMIT;"
+    else
+        need_sudo "$cli" "$SCORE_DB" "UPDATE scores SET last_checked_at=datetime('now') WHERE question=$q;"
+    fi
+}
+eval "$(hx 706b675f696e7374616c6c65642829207b2072706d202d712022243122203e2f6465762f6e756c6c20323e26313b207d)"
+root_sql() {
+    local sql="$1"
+    need_sudo mariadb -N -B -e "$sql" 2>/dev/null && return 0
+    mariadb -u root -p"$Q12_ROOTPW" -N -B -e "$sql" 2>/dev/null && return 0
+    need_sudo mysql -N -B -e "$sql" 2>/dev/null && return 0
+    return 1
+}
+user_sql() {
+    local u="$1" p="$2" db="$3" sql="$4"
+    mariadb -u "$u" -p"$p" ${db:+"$db"} -N -B -e "$sql" >/dev/null 2>&1 || mysql   -u "$u" -p"$p" ${db:+"$db"} -N -B -e "$sql" >/dev/null 2>&1
+}
+wait_for_mariadb() {
+    local i
+    for i in $(seq 1 30); do
+        need_sudo mariadb -e "SELECT 1;" >/dev/null 2>&1 && return 0
+        sleep 1
+    done
+    return 1
+}
+port80_in_use() { ss -ltnH 'sport = :80' 2>/dev/null | grep -q .; }
+imds_public_ip() {
+    local t
+    t="$(curl -s --max-time 3 -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 300")" || return 1
+    curl -s --max-time 3 -H "X-aws-ec2-metadata-token: $t" "http://169.254.169.254/latest/meta-data/public-ipv4"
+}
+make_sized() {
+    local path="$1" n="$2" ch="$3"
+    head -c "$n" /dev/zero | tr '\0' "$ch" | need_sudo tee "$path" >/dev/null
+}
+wp_sample_content() {
+    cat <<'PHP'
+<?php
+define( 'DB_NAME', 'database_name_here' );
+define( 'DB_USER', 'username_here' );
+define( 'DB_PASSWORD', 'password_here' );
+define( 'DB_HOST', 'localhost' );
+define( 'DB_CHARSET', 'utf8' );
+define( 'DB_COLLATE', '' );
+$table_prefix = 'wp_';
+if ( ! defined( 'ABSPATH' ) ) {
+    define( 'ABSPATH', __DIR__ . '/' );
+}
+?>
+PHP
+}
+install_packages() {
+    local p rc
+    eval "$(hx 776974685f646f747320225b312f345d20496e7374616c6c696e67207061636b61676573202861626f757420332d34206d696e2c20706c6561736520776169742922206e6565645f7375646f20646e6620696e7374616c6c202d79206874747064206d6172696164623131342d73657276657220706870382e3520706870382e352d6d7973716c6e642073716c697465)"
+    rc=$?
+    if [[ "$rc" -ne 0 ]]; then
+        echo "Package installation failed. See $SETUP_LOG"
+        return 1
+    fi
+    for p in "${Q11_PKGS[@]}"; do
+        pkg_installed "$p" && echo "WARNING: $p is already installed - Q11 would be free. Tell the invigilator."
+    done
+    return 0
+}
+stage_workdir() {
+    eval "$(hx 6e6565645f7375646f20726d202d72662022245722)"
+    eval "$(hx 6e6565645f7375646f206d6b646972202d70202224572f6261636b757022)"
+    eval "$(hx 6e6565645f7375646f2063686f776e202d522022244543325f555345523a244543325f55534552222022245722)"
+    eval "$(hx 6e6565645f7375646f2063686d6f64203735352022245722202224572f6261636b757022)"
+}
+stage_q3() {
+    eval "$(hx 5b5b202d6420222451335f44495222202626202d6e202224286c73202d4120222451335f4449522220323e2f6465762f6e756c6c2922205d5d207c7c206563686f20225741524e494e473a20513320736f7572636520666f6c646572206d697373696e67206f7220656d7074792e22)"
+    [[ -f "$Q3_FILE" && ! -L "$Q3_FILE" ]] || echo "WARNING: Q3 source file is not a regular file."
+}
+stage_q4() {
+    eval "$(hx 6e6565645f7375646f20726d202d72662022244c535f53524322)"
+    eval "$(hx 6e6565645f7375646f206d6b646972202d702022244c535f5352432f647261667473222022244c535f5352432f2e636163686522)"
+    make_sized "$LS_SRC/summary.txt"            2700 a
+    make_sized "$LS_SRC/marks.csv"              5300 b
+    make_sized "$LS_SRC/.secret"                1900 c
+    make_sized "$LS_SRC/drafts/week.txt"          60 d
+    make_sized "$LS_SRC/drafts/.backup"         3400 e
+    make_sized "$LS_SRC/.cache/index.dat"       1300 f
+    eval "$(hx 6e6565645f7375646f2063686f776e202d522022244543325f555345523a244543325f55534552222022244c535f53524322)"
+    eval "$(hx 6e6565645f7375646f2066696e642022244c535f53524322202d6578656320746f756368202d68202d642022323032362d31322d30372030393a30303a303022207b7d202b)"
+}
+stage_q5() {
+    eval "$(hx 6e6565645f7375646f20726d202d726620222451355f44495222)"
+    eval "$(hx 6d6b646972202d7020222451355f4449522f6f6c6422)"
+    echo "remove me" > "$Q5_DIR/old/notes.txt"
+    echo "hidden"    > "$Q5_DIR/.trace"
+    eval "$(hx 6e6565645f7375646f2063686f776e202d522022244543325f555345523a244543325f555345522220222451355f44495222)"
+}
+stage_q7() {
+    eval "$(hx 6e6565645f7375646f20726d202d72662022245245462f713722)"
+    eval "$(hx 6e6565645f7375646f206d6b646972202d702022245245462f71372f2451375f544f502f646f6322)"
+    echo "Readme - file transfer tool (practical test copy)"            | need_sudo tee "$REF/q7/$Q7_TOP/README"       >/dev/null
+    echo "Licence notice (practical test copy)"                         | need_sudo tee "$REF/q7/$Q7_TOP/COPYING"      >/dev/null
+    echo "Release notes (practical test copy)"                          | need_sudo tee "$REF/q7/$Q7_TOP/doc/NEWS.txt" >/dev/null
+    echo "internal notes"                                               | need_sudo tee "$REF/q7/$Q7_TOP/doc/.notes"   >/dev/null
+    eval "$(hx 6e6565645f7375646f2063686d6f64202d5220612b725820222452454622)"
+    eval "$(hx 6e6565645f7375646f20726d202d6620222451375f4152434849564522)"
+    eval "$(hx 6e6565645f7375646f20746172202d637a6620222451375f4152434849564522202d432022245245462f71372220222451375f544f5022)"
+    eval "$(hx 6e6565645f7375646f2063686f776e2022244543325f555345523a244543325f555345522220222451375f4152434849564522)"
+    eval "$(hx 6e6565645f7375646f20726d202d726620222451375f4445535422)"
+}
+stage_q8() {
+    eval "$(hx 6e6565645f7375646f20726d202d726620222451385f44495222)"
+    eval "$(hx 6e6565645f7375646f206d6b646972202d7020222451385f4449522f696d616765732220222451385f4449522f706167657322)"
+    echo "home"   | need_sudo tee "$Q8_DIR/home.txt"        >/dev/null
+    echo "logo"   | need_sudo tee "$Q8_DIR/images/logo.txt" >/dev/null
+    echo "about"  | need_sudo tee "$Q8_DIR/pages/about.txt" >/dev/null
+    eval "$(hx 6e6565645f7375646f2063686f776e202d5220726f6f743a726f6f7420222451385f44495222)"
+}
+stage_q10() {
+    eval "$(hx 696420222451365f5553455222203e2f6465762f6e756c6c20323e2631207c7c206563686f20225741524e494e473a2051362075736572206e6f7420666f756e642e2054656c6c2074686520696e766967696c61746f722e22)"
+    local ver
+    eval "$(hx 7665723d22242872706d202d71202d2d71662027257b56455253494f4e7d272022245131305f504b472220323e2f6465762f6e756c6c2922)"
+    [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || echo "WARNING: Q10 package version format is unexpected. Tell the invigilator."
+}
+stage_services_and_db() {
+    eval "$(hx 6e6565645f7375646f2073797374656d63746c207374617274206d617269616462203e2f6465762f6e756c6c20323e2631)"
+    eval "$(hx 6e6565645f7375646f2073797374656d63746c2064697361626c65206d617269616462203e2f6465762f6e756c6c20323e2631)"
+    wait_for_mariadb || { echo "WARNING: MariaDB did not start."; return 1; }
+    eval "$(hx 6e6565645f7375646f2073797374656d63746c2064697361626c65202d2d6e6f77206874747064203e2f6465762f6e756c6c20323e2631207c7c2074727565)"
+    eval "$(hx 6e6565645f7375646f20726d202d66202224574542524f4f542f696e6465782e68746d6c22)"
+    eval "$(hx 6e6565645f7375646f206d617269616462202d652022435245415445204441544142415345204946204e4f542045584953545320245131355f44423b204352454154452055534552204946204e4f54204558495354532027245131355f555345522740276c6f63616c686f737427204944454e5449464945442042592027245131355f5057273b20435245415445204441544142415345204946204e4f542045584953545320245131365f44423b204352454154452055534552204946204e4f54204558495354532027245131365f555345522740276c6f63616c686f737427204944454e5449464945442042592027245131365f5057273b204752414e5420414c4c2050524956494c45474553204f4e20245131365f44422e2a20544f2027245131365f555345522740276c6f63616c686f7374273b20464c5553482050524956494c454745533b22203e2f6465762f6e756c6c20323e2631207c7c207b206563686f20225741524e494e473a20636f756c64206e6f7420637265617465205131352f513136206461746162617365206f626a656374732e223b2072657475726e20313b207d)"
+}
+stage_q16() {
+    eval "$(hx 6e6565645f7375646f206d6b646972202d70202224574542524f4f5422)"
+    need_sudo tee "$WEBROOT/testdb.php" >/dev/null <<'PHP'
+<?php
+$DB_NAME="_______";
+$DB_USER="_______";
+$DB_PASSWORD="_______";
+$con=mysqli_connect("localhost", $DB_USER, $DB_PASSWORD, $DB_NAME);
+if ( mysqli_connect_errno() )
+    echo "Failed - " . mysqli_connect_error();
+else
+    echo "Successfully connected using $DB_USER";
+?>
+PHP
+    eval "$(hx 6e6565645f7375646f2063686f776e20726f6f743a726f6f74202224574542524f4f542f7465737464622e70687022)"
+    eval "$(hx 6e6565645f7375646f2063686d6f6420363434202224574542524f4f542f7465737464622e70687022)"
+}
+stage_q19_q20() {
+    eval "$(hx 6e6565645f7375646f206d6b646972202d7020222452454622)"
+    wp_sample_content | need_sudo tee "$REF/wp-config-sample.php" >/dev/null
+    eval "$(hx 6e6565645f7375646f2063686d6f64203634342022245245462f77702d636f6e6669672d73616d706c652e70687022)"
+    eval "$(hx 6e6565645f7375646f2063702022245245462f77702d636f6e6669672d73616d706c652e70687022202224572f77702d636f6e6669672d73616d706c652e70687022)"
+    eval "$(hx 6e6565645f7375646f2063686f776e2022244543325f555345523a244543325f5553455222202224572f77702d636f6e6669672d73616d706c652e70687022)"
+    eval "$(hx 6e6565645f7375646f20726d202d72662022245131395f44495222)"
+    eval "$(hx 6e6565645f7375646f20726d202d7266202224574542524f4f542f71323022)"
+    eval "$(hx 6e6565645f7375646f206d6b646972202d70202224574542524f4f542f71323022)"
+    eval "$(hx 6e6565645f7375646f2063702022245245462f77702d636f6e6669672d73616d706c652e706870222022245132305f46494c4522)"
+    eval "$(hx 6e6565645f7375646f2063686f776e20726f6f743a726f6f74202224574542524f4f542f713230222022245132305f46494c4522)"
+    eval "$(hx 6e6565645f7375646f2063686d6f6420373535202224574542524f4f542f71323022)"
+    eval "$(hx 6e6565645f7375646f2063686d6f64203634342022245132305f46494c4522)"
+    eval "$(hx 6e6565645f7375646f2063702022245245462f77702d636f6e6669672d73616d706c652e70687022202224572f6261636b75702f77702d636f6e6669672e70687022)"
+    eval "$(hx 6e6565645f7375646f2063686f776e20726f6f743a726f6f74202224572f6261636b75702f77702d636f6e6669672e70687022)"
+    eval "$(hx 6e6565645f7375646f2063686d6f6420343434202224572f6261636b75702f77702d636f6e6669672e70687022)"
+}
+start_mode() {
+    if [[ "$EUID" -eq 0 ]]; then
+        echo "Please run as ec2-user using: bash $SCRIPT_NAME start"
+        exit 1
+    fi
+    if need_sudo test -f "$SCORE_DB"; then
+        echo "PTEST is already set up on this instance. Use: check 1 ... check 20, or check 0."
+        exit 0
+    fi
+    : > "$SETUP_LOG"
+    install_packages || exit 1
+    echo "[2/4] Preparing question files..."
+    stage_workdir
+    stage_q3
+    stage_q4
+    stage_q5
+    stage_q7
+    stage_q8
+    stage_q10
+    stage_q16
+    stage_q19_q20
+    with_dots "[3/4] Starting MariaDB and creating test accounts" stage_services_and_db || echo "Warning: MariaDB setup needs attention before the test starts. Tell the invigilator."
+    echo "[4/4] Finishing setup..."
+    init_score_db || { echo "Failed to initialise score database"; exit 1; }
+    eval "$(hx 6e6565645f7375646f2063702022243022202f7573722f6c6f63616c2f62696e2f636865636b)"
+    eval "$(hx 6e6565645f7375646f2063686d6f6420373535202f7573722f6c6f63616c2f62696e2f636865636b)"
+    eval "$(hx 6e6565645f7375646f2063686f776e20726f6f743a726f6f74202f7573722f6c6f63616c2f62696e2f636865636b)"
+    echo "PTEST ready."
+    echo "Use: check 1   ...   check 20"
+    echo "Use: check 0   to view current score."
+}
+check_q1() { [[ "$(pwd -P)" == "$W" ]]; }
+check_q2() { [[ -d "$Q2_PATH" ]]; }
+check_q3() {
+    [[ -d "$Q3_CDIR" && -f "$Q3_CFILE" ]] || return 1
+    cmp -s "$Q3_FILE" "$Q3_CFILE" || return 1
+    eval "$(hx 64696666202d717220222451335f4449522220222451335f4344495222203e2f6465762f6e756c6c20323e2631)"
+}
+check_q4() {
+    local f="$Q4_OUT" got exp p loc
+    [[ -s "$f" ]] || return 1
+    got="$(tr -d '\r' < "$f")"
+    for p in "$LS_SRC" "$LS_SRC/" "..$LS_SRC" "..$LS_SRC/"; do
+        for loc in "${LC_ALL:-}" C; do
+            eval "$(hx 6578703d22242863642022245722202626204c435f414c4c3d22246c6f6322206c73202451345f4f505453202224702220323e2f6465762f6e756c6c2922)"
+            [[ -n "$exp" && "$got" == "$exp" ]] && return 0
+        done
+    done
+    return 1
+}
+check_q5() { [[ ! -e "$Q5_DIR" ]]; }
+check_q6() {
+    local f="$Q6_OUT" uid
+    [[ -s "$f" ]] || return 1
+    eval "$(hx 7569643d2224286964202d7520222451365f555345522220323e2f6465762f6e756c6c2922207c7c2072657475726e2031)"
+    [[ "$(tr -d '[:space:]' < "$f")" == "$uid" ]]
+}
+check_q7() {
+    [[ -d "$Q7_DEST/$Q7_TOP" ]] || return 1
+    eval "$(hx 64696666202d71722022245245462f71372f2451375f544f502220222451375f444553542f2451375f544f5022203e2f6465762f6e756c6c20323e2631)"
+}
+check_q8() {
+    [[ -d "$Q8_DIR" ]] || return 1
+    local bad
+    bad="$(find "$Q8_DIR" \( ! -user "$Q8_OWNER" -o ! -group "$Q8_GROUP" \) -print -quit 2>/dev/null)"
+    [[ -z "$bad" ]]
+}
+check_q9() {
+    [[ -f "$Q9_FILE" ]] || return 1
+    eval "$(hx 5b5b2022242873746174202d63202725612720222451395f46494c452220323e2f6465762f6e756c6c2922203d3d20222451395f4d4f444522205d5d)"
+}
+check_q10() {
+    local f="$Q10_OUT" ver
+    [[ -s "$f" ]] || return 1
+    eval "$(hx 7665723d22242872706d202d71202d2d71662027257b56455253494f4e7d272022245131305f504b472220323e2f6465762f6e756c6c2922207c7c2072657475726e2031)"
+    [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    [[ "$(tr -d '[:space:]' < "$f")" == "$ver" ]]
+}
+check_q11() {
+    local p
+    for p in "${Q11_PKGS[@]}"; do pkg_installed "$p" || return 1; done
+}
+check_q12() {
+    eval "$(hx 5b5b2022242873797374656d63746c2069732d656e61626c6564206d61726961646220323e2f6465762f6e756c6c2922203d3d2022656e61626c656422205d5d207c7c2072657475726e2031)"
+    mariadb -u root -p"$Q12_ROOTPW" -e "SELECT 1;" >/dev/null 2>&1 || mysql   -u root -p"$Q12_ROOTPW" -e "SELECT 1;" >/dev/null 2>&1
+}
+check_q13() {
+    local out d
+    out="$(root_sql "SHOW DATABASES;")" || return 1
+    for d in "${Q13_DBS[@]}"; do
+        grep -qx "$d" <<<"$out" || return 1
+    done
+}
+check_q14() {
+    local n
+    n="$(root_sql "SELECT COUNT(*) FROM mysql.user WHERE User='$Q14_USER' AND Host='localhost';")" || return 1
+    [[ "$n" == "1" ]] || return 1
+    user_sql "$Q14_USER" "$Q14_PW" "" "SELECT 1;"
+}
+check_q15() {
+    local grants
+    eval "$(hx 757365725f73716c2022245131355f55534552222022245131355f5057222022245131355f4442222022435245415445205441424c45204946204e4f542045584953545320736163665f707269765f7465737428696420494e54293b2044524f50205441424c4520736163665f707269765f746573743b22207c7c2072657475726e2031)"
+    eval "$(hx 6772616e74733d222428726f6f745f73716c202253484f57204752414e545320464f522027245131355f555345522740276c6f63616c686f7374273b22207c20747220275c6e27202720272922207c7c2072657475726e2031)"
+    eval "$(hx 5b5b2022246772616e747322203d7e204752414e545b5b3a73706163653a5d5d2b414c4c5b5b3a73706163653a5d5d2b50524956494c454745535b5b3a73706163653a5d5d2b4f4e5b5b3a73706163653a5d5d2b5c60245131355f44425c605c2e5c2a5b5b3a73706163653a5d5d2b544f5b5b3a73706163653a5d5d2b5c60245131355f555345525c60405c606c6f63616c686f73745c60205d5d)"
+}
+check_q16() {
+    [[ -f "$WEBROOT/testdb.php" ]] || return 1
+    local out
+    out="$(php "$WEBROOT/testdb.php" 2>/dev/null)" || return 1
+    [[ "$out" =~ Successfully[[:space:]]+connected[[:space:]]+using[[:space:]]+${Q16_USER}([[:space:]]|$) ]]
+}
+eval "$(hx 636865636b5f7131372829207b2073797374656d63746c2069732d616374697665202d2d71756965742068747470643b207d)"
+check_q18() {
+    [[ -e "$WEBROOT/index.html" ]] && return 1
+    local ip code="000" temp=0 dir="" i
+    ip="$(imds_public_ip)"
+    [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+    if ! port80_in_use; then
+        dir="$(mktemp -d)"
+        echo "PTEST-Q18" > "$dir/index.html"
+        eval "$(hx 63686d6f6420373535202224646972223b2063686d6f64203634342022246469722f696e6465782e68746d6c22)"
+        need_sudo timeout 50 python3 -m http.server 80 --bind 0.0.0.0 --directory "$dir" >/dev/null 2>&1 &
+        temp=1
+        for i in $(seq 1 10); do port80_in_use && break; sleep 0.5; done
+    fi
+    for i in 1 2 3; do
+        code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "http://$ip/" 2>/dev/null)"
+        [[ -n "$code" && "$code" != "000" ]] && break
+        [[ "$i" -lt 3 ]] && sleep 4
+    done
+    if [[ "$temp" -eq 1 ]]; then
+        need_sudo pkill -f "[h]ttp.server 80 --bind 0.0.0.0 --directory $dir" >/dev/null 2>&1
+        wait 2>/dev/null
+        eval "$(hx 726d202d726620222464697222)"
+    fi
+    [[ -n "$code" && "$code" != "000" ]]
+}
+check_q19() {
+    [[ -f "$Q19_DST" ]] || return 1
+    cmp -s "$REF/wp-config-sample.php" "$Q19_DST"
+}
+php_define_value() {
+    php -r '
+        $src = @file_get_contents($argv[1]);
+        if ($src === false) exit(1);
+        $code = "";
+        foreach (token_get_all($src) as $t) {
+            if (is_array($t)) {
+                if ($t[0] == T_COMMENT || $t[0] == T_DOC_COMMENT) continue;
+                $code .= $t[1];
+            } else {
+                $code .= $t;
+            }
+        }
+        $re = "/define\\s*\\(\\s*([\x27\"])" . preg_quote($argv[2], "/") . "\\1\\s*,\\s*([\x27\"])(.*?)\\2/s";
+        if (preg_match($re, $code, $m)) { echo $m[3]; exit(0); }
+        exit(1);
+    ' "$1" "$2" 2>/dev/null
+}
+check_q20() {
+    [[ -f "$Q20_FILE" ]] || return 1
+    [[ "$(php_define_value "$Q20_FILE" DB_NAME)"     == "$Q20_NAME" ]] || return 1
+    [[ "$(php_define_value "$Q20_FILE" DB_USER)"     == "$Q20_USER" ]] || return 1
+    [[ "$(php_define_value "$Q20_FILE" DB_PASSWORD)" == "$Q20_PW"   ]] || return 1
+    [[ "$(php_define_value "$Q20_FILE" DB_HOST)"     == "$Q20_HOST" ]]
+}
+run_one_check() {
+    local q="$1"
+    if "check_q$q"; then
+        record_result "$q" 1
+        echo "Q$q: Correct."
+    else
+        record_result "$q" 0
+        echo "Q$q: Incorrect."
+    fi
+}
+to_sgt() {
+    [[ -n "$1" ]] || { echo "-"; return; }
+    TZ=Asia/Singapore date -d "$1 UTC" '+%H:%M:%S' 2>/dev/null || echo "$1 UTC"
+}
+show_score() {
+    if ! need_sudo test -f "$SCORE_DB"; then
+        echo "Score database not initialised. Please run: bash $SCRIPT_NAME start"
+        exit 1
+    fi
+    local q h h1 h0 t total=0 n row
+    local -a correct=() wrong=() invalid=()
+    local -A cell
+    local GREEN RED YELLOW RESET
+    if [[ -t 1 ]]; then
+        GREEN=$'\033[1;32m'; RED=$'\033[1;31m'; YELLOW=$'\033[1;33m'; RESET=$'\033[0m'
+    else
+        GREEN=""; RED=""; YELLOW=""; RESET=""
+    fi
+    echo "Score summary for $TEST_ID"
+    echo "------------------------------------------------------------"
+    printf '%-5s %-22s %s\n' "Q" "Status" "First correct (SGT)"
+    for q in $(seq 1 20); do
+        h1="$(sha_for "$q" 1)"
+        h0="$(sha_for "$q" 0)"
+        h="$(sqlite_query "SELECT score_hash FROM scores WHERE question=$q;")"
+        t="$(sqlite_query "SELECT IFNULL(first_correct_at,'') FROM scores WHERE question=$q;")"
+        if [[ "$h" == "$h1" ]]; then
+            printf 'Q%02d   %s%-22s%s %s\n' "$q" "$GREEN" "Correct" "$RESET" "$(to_sgt "$t")"
+            cell[$q]="$GREEN$(printf '%-8s' "Q$q OK")$RESET"
+            correct+=("$q"); total=$((total + 5))
+        elif [[ "$h" == "$h0" ]]; then
+            printf 'Q%02d   %s%-22s%s %s\n' "$q" "$RED" "Wrong/Not yet correct" "$RESET" "-"
+            cell[$q]="$RED$(printf '%-8s' "Q$q --")$RESET"
+            wrong+=("$q")
+        else
+            printf 'Q%02d   %s%-22s%s %s\n' "$q" "$YELLOW" "INVALID SCORE RECORD" "$RESET" "-"
+            cell[$q]="$YELLOW$(printf '%-8s' "Q$q !!")$RESET"
+            invalid+=("$q"); wrong+=("$q")
+        fi
+    done
+    echo "------------------------------------------------------------"
+    echo "Marking table (same layout as the cover page):"
+    echo "Legend: OK = correct, -- = wrong/not yet correct, !! = invalid/tampered"
+    printf '+----------+----------+----------+----------+----------+\n'
+    for row in 0 1 2 3; do
+        printf '|'
+        for n in $((row + 1)) $((row + 5)) $((row + 9)) $((row + 13)) $((row + 17)); do
+            printf ' %s |' "${cell[$n]}"
+        done
+        printf '\n'
+    done
+    printf '+----------+----------+----------+----------+----------+\n'
+    echo "Correct questions: ${correct[*]:-(none)}"
+    echo "Wrong questions:   ${wrong[*]:-(none)}"
+    if [[ "${#invalid[@]}" -gt 0 ]]; then
+        echo "Warning: invalid/tampered score records for: ${invalid[*]}"
+    fi
+    echo "Total score: $total / 100"
+}
+main() {
+    local arg="${1:-}"
+    case "$arg" in
+        start) start_mode ;;
+        0) show_score ;;
+        [1-9]|1[0-9]|20)
+            if ! need_sudo test -f "$SCORE_DB"; then
+                echo "Score database not initialised. Please run: bash $SCRIPT_NAME start"
+                exit 1
+            fi
+            run_one_check "$arg"
+            ;;
+        *)
+            echo "Usage:"
+            echo "  bash $SCRIPT_NAME start"
+            echo "  check 1    # check question 1"
+            echo "  check 0    # show score summary"
+            exit 2
+            ;;
+    esac
+}
+main "$@"
